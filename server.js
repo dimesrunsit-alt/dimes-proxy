@@ -55,6 +55,10 @@ if (UPSTREAM_URL) {
   );
 }
 
-app.listen(PORT, "0.0.0.0", () => {
-  console.log(`dimes.lol proxy server running on port ${PORT}`);
-});
+if (require.main === module) {
+  app.listen(PORT, "0.0.0.0", () => {
+    console.log(`dimes.lol proxy server running on port ${PORT}`);
+  });
+}
+
+module.exports = app;
