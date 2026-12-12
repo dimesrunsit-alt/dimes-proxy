@@ -7,23 +7,31 @@ const { createProxyMiddleware } = require("http-proxy-middleware");
 const app = express();
 const PORT = process.env.PORT || 3000;
 const PAKS_DIR = path.join(__dirname, "paks");
-const UPSTREAM_URL = process.env.UPSTREAM_URL; // Optional: set in Render to proxy another asset server
+const R2_PUBLIC_URL = (process.env.R2_PUBLIC_URL || "").replace(/\/+$/, "");
+const UPSTREAM_URL = process.env.UPSTREAM_URL; // Optional: set in Render/Vercel to proxy another server
 
 app.use(cors());
 
-// 1. Status check — visiting https://dimes.lol confirms the server is live
+// 1. Status check — visiting https://proxy.dimes.lol confirms the server is live
 app.get("/", (req, res) => {
   res.json({
     status: "online",
-    domain: "dimes.lol",
+    domain: "proxy.dimes.lol",
     paksEndpoint: "/paks/<filename>",
     listEndpoint: "/list",
+    r2Configured: Boolean(R2_PUBLIC_URL),
     proxyEnabled: Boolean(UPSTREAM_URL),
   });
 });
 
-// 2. Lists every file inside the /paks folder
+// 2. Lists available files (from PAK_FILES env var if set, otherwise local /paks folder)
 app.get("/list", (req, res) => {
+  if (process.env.PAK_FILES) {
+    const files = process.env.PAK_FILES.split(",")
+      .map((f) => f.trim())
+      .filter(Boolean);
+    return res.json({ files });
+  }
   if (!fs.existsSync(PAKS_DIR)) {
     return res.json({ files: [] });
   }
@@ -31,20 +39,24 @@ app.get("/list", (req, res) => {
   res.json({ files });
 });
 
-// 3. Serves Fortnite asset files (.pak, .sig, .ucas, .utoc) from /paks
-app.use(
-  "/paks",
-  express.static(PAKS_DIR, {
-    setHeaders: (res, filePath) => {
-      if (/\.(pak|sig|ucas|utoc)$/i.test(filePath)) {
-        res.setHeader("Content-Type", "application/octet-stream");
-      }
-      res.setHeader("Cache-Control", "public, max-age=3600");
-    },
-  })
-);
+// 3. Redirect /paks/<filename> directly to Cloudflare R2 (bypasses Vercel's 4.5 MB limit)
+app.get("/paks/:filename", (req, res) => {
+  if (!R2_PUBLIC_URL) {
+    return res.status(500).json({ error: "R2_PUBLIC_URL environment variable is not set." });
+  }
 
-// 4. Reverse proxy — forwards https://dimes.lol/proxy/... to UPSTREAM_URL/...
+  const filename = req.params.filename;
+
+  // Prevent path traversal or malformed filenames
+  if (!filename || filename.includes("..") || filename.includes("/") || filename.includes("\\")) {
+    return res.status(400).json({ error: "Invalid filename." });
+  }
+
+  const targetUrl = `${R2_PUBLIC_URL}/${encodeURIComponent(filename)}`;
+  return res.redirect(302, targetUrl);
+});
+
+// 4. Reverse proxy — forwards https://proxy.dimes.lol/proxy/... to UPSTREAM_URL/...
 if (UPSTREAM_URL) {
   app.use(
     "/proxy",
@@ -57,7 +69,7 @@ if (UPSTREAM_URL) {
 
 if (require.main === module) {
   app.listen(PORT, "0.0.0.0", () => {
-    console.log(`dimes.lol proxy server running on port ${PORT}`);
+    console.log(`proxy.dimes.lol server running on port ${PORT}`);
   });
 }
 
